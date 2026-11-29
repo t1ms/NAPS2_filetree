@@ -21,10 +21,11 @@ dotnet test NAPS2.Lib.Tests/NAPS2.Lib.Tests.csproj -c Debug --no-build
 
 ### Building the portable Windows ZIP on a Mac
 
-`SkipMacTarget=true` must come **before** the other `-p:` options on the `dotnet publish` line. Putting it after `/p:DebugType=None` made publish still try the `net8-macos` target (error NETSDK1147).
+Run a normal `dotnet build` with the same options first. On a fresh checkout, `dotnet publish` on its own once failed with NETSDK1147 (asking for the `macos` workload) even with `SkipMacTarget=true`. After one `dotnet build -c Release-Zip`, publish worked every time. The exact cause wasn't pinned down.
 
 ```bash
 P="-p:SkipMacTarget=true -p:EnableWindowsTargeting=true -p:Protobuf_ProtocFullPath=/opt/homebrew/bin/protoc -p:gRPC_PluginFullPath=/opt/homebrew/bin/grpc_csharp_plugin"
+dotnet build   NAPS2.App.WinForms -c Release-Zip -r win-x64 $P
 dotnet publish NAPS2.App.WinForms -c Release-Zip -r win-x64 $P -p:DebugType=None -p:DebugSymbols=false -o out/winforms
 dotnet publish NAPS2.App.Worker   -c Release-Zip           $P -p:DebugType=None -p:DebugSymbols=false -o out/worker
 mkdir -p out/NAPS2-Portable/Data
