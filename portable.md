@@ -48,7 +48,7 @@ NAPS2-Portable\App\NAPS2.exe
 ```
 
 For the first test, launch `NAPS2.exe` directly. The older `NAPS2.Portable.exe`
-launcher is not included in this Linux-built package.
+launcher is not included, because it can only be built on Windows.
 
 ## Testing the Kodak scanner
 
@@ -74,13 +74,8 @@ advanced settings after the OCR language components have been installed.
 
 ## Testing content-based filenames
 
-Configure Auto Save in a scan profile and use tokens such as:
-
-```text
-$(YYYY)-$(MM)-$(DD)_$(DOC_TYPE)_$(DOC_REF).pdf
-```
-
-Zone fields can be used with names from the active OCR zone template:
+Configure Auto Save in a scan profile and use zone fields from the active OCR zone
+template, for example:
 
 ```text
 $(VENDOR)_$(INVOICE_NUMBER).pdf
@@ -93,8 +88,9 @@ printed as a barcode, then choose its format (or **Any format**). Barcode values
 appear in the same extracted-field results and CSV output as OCR values, and can
 be used in the same filename placeholders.
 
-Missing or unsafe values are replaced with safe fallback text, and existing files
-receive numeric collision suffixes.
+Missing or unsafe values are replaced with safe fallback text: characters Windows
+doesn't allow become `_`, and reserved names such as `CON` get a leading `_`.
+Existing files receive numeric collision suffixes.
 
 ## Testing the hot folder
 
@@ -136,17 +132,8 @@ C:\NAPS2-Test\Inbox\hot-folder.log
 ```
 
 The destination folder must be outside the watch folder. This prevents the watcher
-from processing its own output repeatedly.
-
-## Local AI model
-
-No AI model is bundled or downloaded automatically. Scanning, OCR, search, naming,
-and hot-folder processing work without a model.
-
-If you want to test local AI cleanup or document-field extraction, provide your own
-compatible GGUF model in the application's model settings and enable the local AI
-features. Model files can be large, so do not place them inside the GitHub ZIP unless
-you specifically want to distribute one separately.
+from processing its own output repeatedly. Hot folder errors don't open a message
+box; check `hot-folder.log` or the status line in **Settings → Hot Folder**.
 
 ## Important testing notes
 
@@ -154,7 +141,8 @@ you specifically want to distribute one separately.
   computer.
 - Do not rename or remove files inside `App`.
 - Start with a few pages before testing a large batch.
-- This package was built on Linux for `win-x64`; the application must be tested on
-  Windows.
+- This package is cross-built for `win-x64` (not on Windows); the application must be
+  tested on Windows.
+- Email, scanner sharing and the local AI model are not part of this fork.
 - A real Windows test is still required to confirm Kodak TWAIN communication,
   orientation correction, and copier/hot-folder behavior.
