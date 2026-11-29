@@ -58,7 +58,14 @@ public class SearchIndexService
     public (int indexed, int skipped) IndexFolder(string folderPath, Action<int, int>? progress = null,
         CancellationToken cancelToken = default)
     {
-        var files = Directory.EnumerateFiles(folderPath, "*.pdf", SearchOption.AllDirectories).ToList();
+        // Skip subfolders that can't be read (system folders, other users' folders) instead of
+        // stopping the whole scan at the first one
+        var files = Directory.EnumerateFiles(folderPath, "*.pdf", new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint
+        }).ToList();
         int indexed = 0, skipped = 0, done = 0;
         foreach (var file in files)
         {

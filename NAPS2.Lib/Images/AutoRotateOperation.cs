@@ -29,6 +29,9 @@ public class AutoRotateOperation : OperationBase
 
         if (_scanningContext.OcrEngine is not TesseractOcrEngine engine)
         {
+            // Mark the operation finished so anything awaiting Success gets false instead of
+            // waiting forever
+            FailedToStart();
             return false;
         }
 

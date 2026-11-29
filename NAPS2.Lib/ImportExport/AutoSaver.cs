@@ -83,11 +83,13 @@ public class AutoSaver
         // Hot-folder documents never belong to the desktop image list. In particular, do not
         // advance its saved-state token: that would incorrectly make an unrelated open document
         // look saved and suppress the user's unsaved-changes prompt.
-        return await InternalSave(settings, images, updateUiSavedState: false);
+        // Errors are thrown rather than shown: the hot folder runs in the background with nobody at
+        // the screen, and records failures in its activity log and failed/ folder.
+        return await InternalSave(settings, images, updateUiSavedState: false, showErrors: false);
     }
 
     private async Task<bool> InternalSave(AutoSaveSettings settings, List<ProcessedImage> images,
-        bool updateUiSavedState = true)
+        bool updateUiSavedState = true, bool showErrors = true)
     {
         try
         {
@@ -126,7 +128,7 @@ public class AutoSaver
             }
             return ok;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (showErrors)
         {
             Log.ErrorException(MiscResources.AutoSaveError, ex);
             _errorOutput.DisplayError(MiscResources.AutoSaveError, ex);

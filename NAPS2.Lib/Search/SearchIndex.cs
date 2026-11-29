@@ -22,7 +22,9 @@ public class SearchIndex : IDisposable
         {
             if (_connection == null)
             {
-                var connection = new SqliteConnection($"Data Source={_dbPath}");
+                // Build the connection string so a path containing ';' or '=' can't break it
+                var connection = new SqliteConnection(
+                    new SqliteConnectionStringBuilder { DataSource = _dbPath }.ToString());
                 connection.Open();
                 using var cmd = connection.CreateCommand();
                 cmd.CommandText =

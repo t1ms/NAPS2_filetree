@@ -89,6 +89,20 @@ public class ThumbnailRenderQueue : IDisposable
         var fallback = new ExpFallback(100, 60 * 1000);
         while (true)
         {
+            // If the worker was dropped after a failure, try to get one back once per batch of
+            // renders. Before, a dropped worker was never restored, so every later thumbnail
+            // rendered locally for the rest of the session.
+            if (useWorker && worker == null)
+            {
+                try
+                {
+                    worker = _scanningContext.CreateWorker(WorkerType.Native);
+                }
+                catch (Exception e)
+                {
+                    Log.ErrorException("Could not restart the worker for thumbnail rendering; using local rendering", e);
+                }
+            }
             int thumbnailSize;
             lock (this)
             {
@@ -117,8 +131,8 @@ public class ThumbnailRenderQueue : IDisposable
                             catch (Exception e)
                             {
                                 // A missing native dependency or a worker startup/IPC failure
-                                // should not leave the list blank. Render this thumbnail locally
-                                // and let the next iteration try to restore the worker.
+                                // should not leave the list blank. Render this thumbnail locally;
+                                // the next batch tries to restore the worker.
                                 Log.ErrorException("Worker thumbnail rendering failed; using local rendering", e);
                                 worker.Dispose();
                                 worker = null;
@@ -144,20 +158,9 @@ public class ThumbnailRenderQueue : IDisposable
             catch (Exception e)
             {
                 Log.ErrorException("Error rendering thumbnails", e);
-                if (worker != null)
-                {
-                    worker.Dispose();
-                    try
-                    {
-                        worker = _scanningContext.CreateWorker(WorkerType.Native);
-                    }
-                    catch (Exception workerException)
-                    {
-                        worker = null;
-                        Log.ErrorException("Could not restart the worker for thumbnail rendering; using local rendering",
-                            workerException);
-                    }
-                }
+                // Drop the worker; the top of the loop restarts it after the back-off below
+                worker?.Dispose();
+                worker = null;
                 Thread.Sleep(fallback.Value);
                 fallback.Increase();
                 continue;

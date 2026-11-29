@@ -186,6 +186,22 @@ public class DocumentManagerTests : ContextualTests
         Assert.Equal("document 1 (2)", group.IndexField);
     }
 
+    [Fact]
+    public void DeleteGroup_RaisesGroupsChangedOnce()
+    {
+        var imageList = new UiImageList();
+        var documentManager = new DocumentManager(imageList);
+        var firstGroup = documentManager.Groups.Single();
+        var secondGroup = documentManager.AddGroup("Document 2");
+        AddImages(imageList, CreateImage(firstGroup), CreateImage(secondGroup));
+        int raised = 0;
+        documentManager.GroupsChanged += (_, _) => raised++;
+
+        documentManager.DeleteGroup(secondGroup);
+
+        Assert.Equal(1, raised);
+    }
+
     private UiImage CreateImage(DocumentGroup group)
     {
         return new UiImage(ScanningContext.CreateProcessedImage(Substitute.For<IImageStorage>()))
