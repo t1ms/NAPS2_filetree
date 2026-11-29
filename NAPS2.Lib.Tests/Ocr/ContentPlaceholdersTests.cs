@@ -97,4 +97,23 @@ public class ContentPlaceholdersTests
         Assert.True(ContentPlaceholders.ContainsAnyToken("{vendor}.pdf", new[] { "Vendor" }));
         Assert.False(ContentPlaceholders.ContainsAnyToken("$(YYYY).pdf", new[] { "Vendor" }));
     }
+
+    [Theory]
+    [InlineData("CON", "_CON.pdf")]
+    [InlineData("nul", "_nul.pdf")]
+    [InlineData("COM1", "_COM1.pdf")]
+    public void ReservedWindowsNameFromOcrIsMadeSafe(string ocrText, string expected)
+    {
+        var fields = new List<ZonalOcrField> { new("F", ocrText) };
+        var result = ContentPlaceholders.SubstituteFieldTokens("$(F).pdf", fields);
+        Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public void PathTraversalFromOcrStaysInsideTheFolder()
+    {
+        var fields = new List<ZonalOcrField> { new("F", @"..\..\Windows\System32\x") };
+        var result = ContentPlaceholders.SubstituteFieldTokens(@"C:\Scans\$(F).pdf", fields);
+        Assert.Equal(@"C:\Scans\_.._Windows_System32_x.pdf", result);
+    }
 }
