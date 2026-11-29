@@ -76,16 +76,17 @@ public class TesseractOcrEngine : IOcrEngine
             {
                 PreProcessImage(scanningContext, imagePath);
             }
-            var configVals = "-c tessedit_create_hocr=1 -c hocr_font_info=1";
             var startInfo = new ProcessStartInfo
             {
                 FileName = _tesseractPath,
-                Arguments = $"\"{imagePath}\" \"{tempHocrFilePath}\" -l {ocrParams.LanguageCode} {configVals}",
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
+            // Each value is passed as one argument, so a language code can't add options
+            SetArguments(startInfo, imagePath, tempHocrFilePath, "-l", ocrParams.LanguageCode ?? "",
+                "-c", "tessedit_create_hocr=1", "-c", "hocr_font_info=1");
             if (_languageDataBasePath != null)
             {
                 string languageDataPath = _languageDataBasePath;
@@ -96,7 +97,7 @@ public class TesseractOcrEngine : IOcrEngine
                 }
                 startInfo.EnvironmentVariables["TESSDATA_PREFIX"] = languageDataPath;
             }
-            var tesseractProcess = Process.Start(startInfo);
+            using var tesseractProcess = Process.Start(startInfo);
             if (tesseractProcess == null)
             {
                 // Couldn't start tesseract for some reason
@@ -104,7 +105,11 @@ public class TesseractOcrEngine : IOcrEngine
                 return null;
             }
             // Improve main window responsiveness
-            tesseractProcess.PriorityClass = ProcessPriorityClass.BelowNormal;
+            TrySetBelowNormalPriority(tesseractProcess);
+            // Read both pipes right away. If nobody reads them, tesseract blocks once the OS pipe
+            // buffer fills with warnings and never exits.
+            var stdoutTask = tesseractProcess.StandardOutput.ReadToEndAsync();
+            var stderrTask = tesseractProcess.StandardError.ReadToEndAsync();
 
             var waitTasks = new List<Task>
             {
@@ -137,19 +142,11 @@ public class TesseractOcrEngine : IOcrEngine
                 }
                 return null;
             }
-#if DEBUG && DEBUGTESS
-                Debug.WriteLine("Tesseract stopwatch: " + stopwatch.ElapsedMilliseconds);
-                var output = tesseractProcess.StandardOutput.ReadToEnd();
-                if (output.Length > 0)
-                {
-                    Log.Error("Tesseract stdout: {0}", output);
-                }
-                output = tesseractProcess.StandardError.ReadToEnd();
-                if (output.Length > 0)
-                {
-                    Log.Error("Tesseract stderr: {0}", output);
-                }
-#endif
+            await Task.WhenAll(stdoutTask, stderrTask);
+            if (tesseractProcess.ExitCode != 0)
+            {
+                logger.LogError($"Tesseract exited with code {tesseractProcess.ExitCode}: {Truncate(stderrTask.Result)}");
+            }
             XDocument hocrDocument = XDocument.Load(tempHocrFilePathWithExt);
             return CreateOcrResult(hocrDocument);
         }
@@ -192,12 +189,12 @@ public class TesseractOcrEngine : IOcrEngine
             var startInfo = new ProcessStartInfo
             {
                 FileName = _tesseractPath,
-                Arguments = $"\"{imagePath}\" stdout --psm 0",
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
+            SetArguments(startInfo, imagePath, "stdout", "--psm", "0");
             if (_languageDataBasePath != null)
             {
                 string languageDataPath = _languageDataBasePath;
@@ -208,13 +205,13 @@ public class TesseractOcrEngine : IOcrEngine
                 }
                 startInfo.EnvironmentVariables["TESSDATA_PREFIX"] = languageDataPath;
             }
-            var process = Process.Start(startInfo);
+            using var process = Process.Start(startInfo);
             if (process == null)
             {
                 logger.LogError("Couldn't start OSD process.");
                 return null;
             }
-            process.PriorityClass = ProcessPriorityClass.BelowNormal;
+            TrySetBelowNormalPriority(process);
 
             var outputTask = process.StandardOutput.ReadToEndAsync();
             var errorTask = process.StandardError.ReadToEndAsync();
@@ -250,6 +247,67 @@ public class TesseractOcrEngine : IOcrEngine
             return null;
         }
     }
+
+    internal static void SetArguments(ProcessStartInfo startInfo, params string[] args)
+    {
+#if NET6_0_OR_GREATER
+        foreach (var arg in args)
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
+#else
+        startInfo.Arguments = string.Join(" ", args.Select(QuoteWindowsArgument));
+#endif
+    }
+
+    /// <summary>
+    /// Quotes one argument the way the Windows C runtime splits a command line, so it arrives as
+    /// exactly one argument (used on .NET Framework, which has no ArgumentList).
+    /// </summary>
+    internal static string QuoteWindowsArgument(string arg)
+    {
+        if (arg.Length > 0 && arg.IndexOfAny(new[] { ' ', '\t', '\n', '\v', '"' }) < 0)
+        {
+            return arg;
+        }
+        var sb = new System.Text.StringBuilder("\"");
+        int backslashes = 0;
+        foreach (char c in arg)
+        {
+            if (c == '\\')
+            {
+                backslashes++;
+                continue;
+            }
+            if (c == '"')
+            {
+                sb.Append('\\', backslashes * 2 + 1);
+            }
+            else
+            {
+                sb.Append('\\', backslashes);
+            }
+            backslashes = 0;
+            sb.Append(c);
+        }
+        sb.Append('\\', backslashes * 2);
+        sb.Append('"');
+        return sb.ToString();
+    }
+
+    private static void TrySetBelowNormalPriority(Process process)
+    {
+        try
+        {
+            process.PriorityClass = ProcessPriorityClass.BelowNormal;
+        }
+        catch (Exception)
+        {
+            // The process may already have exited, or the OS may not allow it; OCR still works
+        }
+    }
+
+    private static string Truncate(string text) => text.Length <= 2000 ? text : text.Substring(0, 2000) + "...";
 
     // Keep this fairly short as detection runs inline during scan post-processing; a hung detection
     // should degrade to "no rotation" rather than stalling the scan pipeline.
