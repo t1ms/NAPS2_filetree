@@ -108,7 +108,12 @@ public class HotFolderService : IHotFolderService, IDisposable
                 _watcher.Created += WatcherOnFileAppeared;
                 _watcher.Changed += WatcherOnFileAppeared;
                 _watcher.Renamed += WatcherOnRenamed;
-                _processorTask = Task.Run(() => ProcessQueue(_cancellation.Token));
+                // The processor gets its own copy of the validated folders, so changing settings
+                // later, or Stop() clearing the fields, can't redirect or break a file mid-flight.
+                var watchFolder = _watchFolder;
+                var destinationFolder = _destinationFolder;
+                var token = _cancellation.Token;
+                _processorTask = Task.Run(() => ProcessQueue(watchFolder, destinationFolder, token));
                 IsActive = true;
                 UpdateStatus("Hot folder active (0 processed, 0 failed)");
 
@@ -243,7 +248,8 @@ public class HotFolderService : IHotFolderService, IDisposable
                ImageContext.GetFileFormatFromExtension(path) != ImageFileFormat.Unknown;
     }
 
-    private async Task ProcessQueue(CancellationToken cancellationToken)
+    private async Task ProcessQueue(string watchFolder, string destinationFolder,
+        CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -256,7 +262,7 @@ public class HotFolderService : IHotFolderService, IDisposable
                 }
                 try
                 {
-                    await ProcessOne(path, cancellationToken);
+                    await ProcessOne(path, watchFolder, destinationFolder, cancellationToken);
                 }
                 finally
                 {
@@ -274,7 +280,8 @@ public class HotFolderService : IHotFolderService, IDisposable
         }
     }
 
-    private async Task ProcessOne(string sourcePath, CancellationToken cancellationToken)
+    private async Task ProcessOne(string sourcePath, string watchFolder, string destinationFolder,
+        CancellationToken cancellationToken)
     {
         if (!File.Exists(sourcePath) || !await WaitForStableFile(sourcePath, cancellationToken))
         {
@@ -288,15 +295,11 @@ public class HotFolderService : IHotFolderService, IDisposable
                 throw new InvalidOperationException(
                     "The selected hot-folder profile must have Auto Save configured.");
             }
-            var destination = _config.Get(c => c.HotFolderDestinationPath);
-            if (string.IsNullOrWhiteSpace(destination))
-            {
-                throw new InvalidOperationException("No hot-folder destination was configured.");
-            }
-            Directory.CreateDirectory(destination);
+            // Use the destination validated in Start() (outside the watch folder), not whatever the
+            // settings say now
             var saveSettings = profile.AutoSaveSettings with
             {
-                FilePath = CombineDestination(destination, profile.AutoSaveSettings.FilePath),
+                FilePath = CombineDestination(destinationFolder, profile.AutoSaveSettings.FilePath),
                 PromptForFilePath = false,
                 ClearImagesAfterSaving = true
             };
@@ -320,10 +323,10 @@ public class HotFolderService : IHotFolderService, IDisposable
                     image.Dispose();
                 }
             }
-            MoveToLifecycleFolder(sourcePath, "processed");
+            MoveToLifecycleFolder(watchFolder, sourcePath, "processed");
             ProcessedCount++;
             UpdateStatus($"Hot folder active ({ProcessedCount} processed, {FailedCount} failed)");
-            WriteLog($"PROCESSED\t{sourcePath}");
+            WriteLog(watchFolder, $"PROCESSED\t{sourcePath}");
         }
         catch (Exception ex)
         {
@@ -332,7 +335,7 @@ public class HotFolderService : IHotFolderService, IDisposable
             {
                 if (File.Exists(sourcePath))
                 {
-                    MoveToLifecycleFolder(sourcePath, "failed");
+                    MoveToLifecycleFolder(watchFolder, sourcePath, "failed");
                 }
             }
             catch (Exception moveEx)
@@ -341,7 +344,7 @@ public class HotFolderService : IHotFolderService, IDisposable
             }
             FailedCount++;
             UpdateStatus($"Hot folder active ({ProcessedCount} processed, {FailedCount} failed)");
-            WriteLog($"FAILED\t{sourcePath}\t{ex.Message}");
+            WriteLog(watchFolder, $"FAILED\t{sourcePath}\t{ex.Message}");
         }
     }
 
@@ -407,13 +410,9 @@ public class HotFolderService : IHotFolderService, IDisposable
         throw new IOException("The source file did not become stable in time.");
     }
 
-    private void MoveToLifecycleFolder(string sourcePath, string folderName)
+    private static void MoveToLifecycleFolder(string watchFolder, string sourcePath, string folderName)
     {
-        if (_watchFolder == null)
-        {
-            return;
-        }
-        string lifecycleFolder = Path.Combine(_watchFolder, folderName);
+        string lifecycleFolder = Path.Combine(watchFolder, folderName);
         Directory.CreateDirectory(lifecycleFolder);
         string destination = Path.Combine(lifecycleFolder, Path.GetFileName(sourcePath));
         if (File.Exists(destination))
@@ -425,15 +424,11 @@ public class HotFolderService : IHotFolderService, IDisposable
         File.Move(sourcePath, destination);
     }
 
-    private void WriteLog(string line)
+    private static void WriteLog(string watchFolder, string line)
     {
-        if (_watchFolder == null)
-        {
-            return;
-        }
         try
         {
-            File.AppendAllText(Path.Combine(_watchFolder, "hot-folder.log"),
+            File.AppendAllText(Path.Combine(watchFolder, "hot-folder.log"),
                 $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\t{line}{Environment.NewLine}");
         }
         catch (Exception ex)
