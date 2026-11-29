@@ -19,6 +19,22 @@ dotnet test NAPS2.Lib.Tests/NAPS2.Lib.Tests.csproj -c Debug --no-build
 - `SkipMacTarget=true` skips the `net8-macos` target, so the `macos` workload isn't needed.
 - The protoc paths point at Homebrew's tools (`brew install protobuf grpc`), because the Grpc.Tools package only includes an Intel Mac build of protoc.
 
+### Building the portable Windows ZIP on a Mac
+
+`SkipMacTarget=true` must come **before** the other `-p:` options on the `dotnet publish` line. Putting it after `/p:DebugType=None` made publish still try the `net8-macos` target (error NETSDK1147).
+
+```bash
+P="-p:SkipMacTarget=true -p:EnableWindowsTargeting=true -p:Protobuf_ProtocFullPath=/opt/homebrew/bin/protoc -p:gRPC_PluginFullPath=/opt/homebrew/bin/grpc_csharp_plugin"
+dotnet publish NAPS2.App.WinForms -c Release-Zip -r win-x64 $P -p:DebugType=None -p:DebugSymbols=false -o out/winforms
+dotnet publish NAPS2.App.Worker   -c Release-Zip           $P -p:DebugType=None -p:DebugSymbols=false -o out/worker
+mkdir -p out/NAPS2-Portable/Data
+cp -R out/winforms out/NAPS2-Portable/App
+cp out/worker/NAPS2.Worker.exe out/NAPS2-Portable/App/
+(cd out/NAPS2-Portable && zip -q -r -X ../naps2-portable-win64.zip App Data -x "*.DS_Store")
+```
+
+The ZIP has `App/` and `Data/` at the top, like the earlier releases.
+
 ## Building on macOS
 
 The macOS build produces a native `.app` bundle.
