@@ -15,10 +15,13 @@ public class ExportController : IExportController
     private readonly Naps2Config _config;
     private readonly UiImageList _imageList;
     private readonly DocumentManager _documentManager;
+    private readonly ErrorOutput _errorOutput;
 
     public ExportController(DialogHelper dialogHelper, IOperationFactory operationFactory, IFormFactory formFactory,
-        OperationProgress operationProgress, Naps2Config config, UiImageList imageList, DocumentManager documentManager)
+        OperationProgress operationProgress, Naps2Config config, UiImageList imageList, DocumentManager documentManager,
+        ErrorOutput errorOutput)
     {
+        _errorOutput = errorOutput;
         _dialogHelper = dialogHelper;
         _operationFactory = operationFactory;
         _formFactory = formFactory;
@@ -94,25 +97,24 @@ public class ExportController : IExportController
             .Select(group => new
             {
                 Group = group,
-                Images = source.Where(image => image.DocumentGroupId == group.Id).ToList(),
-                FileName = (string.IsNullOrWhiteSpace(group.IndexField) ? "Document" : group.IndexField) + ".pdf"
+                Images = source.Where(image => image.DocumentGroupId == group.Id).ToList()
             })
             .Where(item => item.Images.Any())
             .ToList();
-        var duplicateOutputName = groupsToSave
-            .GroupBy(item => item.FileName, StringComparer.OrdinalIgnoreCase)
-            .FirstOrDefault(group => group.Count() > 1);
-        if (duplicateOutputName != null)
+        var fileNames = GetGroupFileNames(groupsToSave.Select(item => item.Group.IndexField).ToList(), out var error);
+        if (fileNames == null)
         {
+            _errorOutput.DisplayError(error!);
             return false;
         }
 
         bool anySaved = false;
 
-        foreach (var item in groupsToSave)
+        for (int i = 0; i < groupsToSave.Count; i++)
         {
+            var item = groupsToSave[i];
             using var images = GetSnapshots(item.Images);
-            string savePath = Path.Combine(dir, item.FileName);
+            string savePath = Path.Combine(dir, fileNames[i]);
 
             if (await DoSavePdf(images, notify, savePath))
             {
@@ -121,6 +123,29 @@ public class ExportController : IExportController
             }
         }
         return anySaved;
+    }
+
+    /// <summary>
+    /// Turns document names into one safe PDF file name each (no folders, no reserved Windows
+    /// names). Returns null with a message if two documents would save to the same file.
+    /// </summary>
+    internal static List<string>? GetGroupFileNames(IList<string> documentNames, out string? error)
+    {
+        error = null;
+        var names = documentNames
+            // '$' is replaced so a name like "Bill $(n)" can't trigger the date/number
+            // placeholders that DoSavePdf expands
+            .Select(name => FileNameSafety.MakeSafe(name?.Replace('$', '_'), "Document") + ".pdf")
+            .ToList();
+        var duplicate = names
+            .GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault(group => group.Count() > 1);
+        if (duplicate != null)
+        {
+            error = $"Two documents would both be saved as \"{duplicate.Key}\". Rename one of them and try again.";
+            return null;
+        }
+        return names;
     }
 
     public async Task<bool> SaveImages(ICollection<UiImage> uiImages, ISaveNotify notify)

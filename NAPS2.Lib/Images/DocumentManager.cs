@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using NAPS2.ImportExport;
 
 namespace NAPS2.Images;
 
@@ -52,7 +53,11 @@ public class DocumentManager
 
     public DocumentGroup AddGroup(string indexField)
     {
-        var group = new DocumentGroup(string.IsNullOrWhiteSpace(indexField) ? GetNextDefaultName() : indexField.Trim());
+        // Names here can come from code rather than a person, so make them safe instead of rejecting
+        var name = string.IsNullOrWhiteSpace(indexField)
+            ? GetNextDefaultName()
+            : MakeUnique(FileNameSafety.MakeSafe(indexField, GetNextDefaultName()));
+        var group = new DocumentGroup(name);
         Groups.Add(group);
         GroupsChanged?.Invoke(this, EventArgs.Empty);
         return group;
@@ -68,9 +73,8 @@ public class DocumentManager
         }
 
         name = name?.Trim();
-        if (string.IsNullOrWhiteSpace(name))
+        if (!FileNameSafety.Validate(name, out errorMessage))
         {
-            errorMessage = "Enter a document name.";
             return false;
         }
         if (Groups.Any(g => g != group && g.IndexField.Equals(name, StringComparison.OrdinalIgnoreCase)))
@@ -186,6 +190,20 @@ public class DocumentManager
             number++;
         }
         return $"Document {number}";
+    }
+
+    private string MakeUnique(string name)
+    {
+        if (!Groups.Any(g => g.IndexField.Equals(name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return name;
+        }
+        int n = 2;
+        while (Groups.Any(g => g.IndexField.Equals($"{name} ({n})", StringComparison.OrdinalIgnoreCase)))
+        {
+            n++;
+        }
+        return $"{name} ({n})";
     }
 
     private void RemoveEmptyGroups()

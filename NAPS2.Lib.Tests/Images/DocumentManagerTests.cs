@@ -1,3 +1,4 @@
+using NAPS2.ImportExport;
 using NAPS2.Sdk.Tests;
 using NSubstitute;
 using Xunit;
@@ -146,6 +147,43 @@ public class DocumentManagerTests : ContextualTests
 
         Assert.Equal(secondGroup.Id, image.DocumentGroupId);
         Assert.Equal(new[] { secondGroup }, documentManager.Groups);
+    }
+
+    [Theory]
+    [InlineData(@"..\..\Windows\evil")]
+    [InlineData(@"C:\Temp\out")]
+    [InlineData("sub/folder")]
+    [InlineData("CON")]
+    [InlineData("lpt1.pdf")]
+    [InlineData("..")]
+    public void TryRenameGroup_RejectsUnsafeFileNames(string name)
+    {
+        var documentManager = new DocumentManager(new UiImageList());
+        var group = documentManager.Groups.Single();
+
+        Assert.False(documentManager.TryRenameGroup(group, name, out var error));
+        Assert.False(string.IsNullOrWhiteSpace(error));
+        Assert.Equal("Document 1", group.IndexField);
+    }
+
+    [Fact]
+    public void AddGroup_UnsafeNameIsMadeSafe()
+    {
+        var documentManager = new DocumentManager(new UiImageList());
+
+        var group = documentManager.AddGroup(@"..\CON");
+
+        Assert.True(FileNameSafety.Validate(group.IndexField, out var error), error);
+    }
+
+    [Fact]
+    public void AddGroup_DuplicateNameGetsANumberSuffix()
+    {
+        var documentManager = new DocumentManager(new UiImageList());
+
+        var group = documentManager.AddGroup("document 1");
+
+        Assert.Equal("document 1 (2)", group.IndexField);
     }
 
     private UiImage CreateImage(DocumentGroup group)
